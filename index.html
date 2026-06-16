@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Image Grid Drawer</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background-color: #f0f0f0;
+            margin: 0;
+            padding: 10px;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+            box-sizing: border-box;
+        }
+        #controls {
+            background-color: #fff;
+            padding: 10px;
+            border-bottom: 1px solid #ccc;
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+            align-items: center;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+            z-index: 10;
+        }
+        button, input[type="file"], label {
+            padding: 5px 10px;
+            cursor: pointer;
+        }
+        #canvas-container {
+            position: relative;
+            flex-grow: 1;
+            overflow: auto;
+            margin-top: 10px;
+            background-color: #ddd;
+            border: 1px solid #999;
+        }
+        canvas {
+            display: block;
+        }
+        #letterField {
+            position: absolute;
+            display: none;
+            text-align: center;
+            text-transform: uppercase;
+            border: 2px solid #007bff;
+            box-sizing: border-box;
+            background: rgba(255, 255, 255, 0.9);
+            padding: 0;
+            margin: 0;
+            outline: none;
+            cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="controls">
+        <label>Load Image: <input type="file" id="imageLoader" accept="image/*"></label>
+        <label>Load Grid (.json): <input type="file" id="gridLoader" accept=".json"></label>
+        <button id="saveBtn">Save Grid</button>
+        
+        <div style="border-left: 1px solid #ccc; margin: 0 10px; height: 24px;"></div>
+        
+        <button id="upBtn">&uarr;</button>
+        <button id="downBtn">&darr;</button>
+        <button id="leftBtn">&larr;</button>
+        <button id="rightBtn">&rarr;</button>
+        <button id="plusBtn">+</button>
+        <button id="minusBtn">-</button>
+        
+        <label><input type="checkbox" id="showLines"> Show lines</label>
+        <label><input type="checkbox" id="keskenCheck"> Kesken</label>
+        <label><input type="checkbox" id="doneCheck"> Done</label>
+        
+        <button id="ratkojatBtn">Ratkojat</button>
+        
+        <div style="border-left: 1px solid #ccc; margin: 0 10px; height: 24px;"></div>
+        <span>Direction (F1/F2/F3): <strong id="directionIndicator">NONE</strong></span>
+    </div>
+
+    <div id="canvas-container">
+        <canvas id="gridCanvas"></canvas>
+        <input type="text" id="letterField" maxlength="1" autocomplete="off">
+    </div>
+
+    <script>
+        // State variables
+        let image = null;
+        let loadedImageName = "ristikko"; 
+        let gridSize = 56;
+        let offsetX = 11;
+        let offsetY = 28;
+        let lastRow = 0;
+        let lastCol = 0;
+        let gridData = [];
+        let direction = 'NONE'; // NONE, HORIZONTAL, VERTICAL
+        let lastKeyPressTime = 0;
+
+        // DOM Elements
+        const canvas = document.getElementById('gridCanvas');
+        const ctx = canvas.getContext('2d');
+        const letterField = document.getElementById('letterField');
+        const directionIndicator = document.getElementById('directionIndicator');
+        const showLinesCheck = document.getElementById('showLines');
+
+        // Initialize Grid Data
+        function clearGridData(rows, cols) {
+            gridData = Array.from({ length: rows }, () => Array(cols).fill(' '));
+        }
+
+        function calculateGridDimensions() {
+            if (!image) return { rows: 0, cols: 0 };
+            const numColumns = Math.ceil((image.width + gridSize - 1) / gridSize);
+            const numRows = Math.ceil((image.height + gridSize - 1) / gridSize);
+            return { rows: numRows, cols: numColumns };
+        }
+
+        function updateGridBounds() {
+            if (!image) return;
+            const dim = calculateGridDimensions();
+            
+            const newGrid = Array.from({ length: dim.rows }, () => Array(dim.cols).fill(' '));
+            for (let r = 0; r < Math.min(dim.rows, gridData.length); r++) {
+                for (let c = 0; c < Math.min(dim.cols, gridData[r].length); c++) {
+                    newGrid[r][c] = gridData[r][c];
+                }
+            }
+            gridData = newGrid;
+        }
+
+        // Drawing
+        function draw() {
+            if (!image) return;
+            
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(image, 0, 0);
+
+            // Draw Highlight for active row/col
+            if (letterField.style.display === 'block' && direction !== 'NONE' && gridData.length > 0) {
+                ctx.fillStyle = 'rgba(255, 255, 0, 0.4)'; // Yellow highlight with opacity
+                
+                if (direction === 'HORIZONTAL') {
+                    const y = offsetY + lastRow * gridSize;
+                    const width = gridData[0].length * gridSize;
+                    ctx.fillRect(offsetX, y, width, gridSize);
+                } else if (direction === 'VERTICAL') {
+                    const x = offsetX + lastCol * gridSize;
+                    const height = gridData.length * gridSize;
+                    ctx.fillRect(x, offsetY, gridSize, height);
+                }
+            }
+
+            if (showLinesCheck.checked) {
+                ctx.strokeStyle = 'red';
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                
+                for (let row = 0; row <= gridData.length; row++) {
+                    let y = row * gridSize + offsetY;
+                    ctx.moveTo(offsetX, y);
+                    ctx.lineTo(image.width, y);
+                }
+                
+                for (let col = 0; col <= (gridData[0] ? gridData[0].length : 0); col++) {
+                    let x = col * gridSize + offsetX;
+                    ctx.moveTo(x, offsetY);
+                    ctx.lineTo(x, image.height);
+                }
+                ctx.stroke();
+            }
+
+            ctx.fillStyle = 'black';
+            ctx.font = `bold ${Math.floor(gridSize / 2)}px Arial`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+
+            for (let row = 0; row < gridData.length; row++) {
+                for (let col = 0; col < gridData[row].length; col++) {
+                    let char = gridData[row][col];
+                    if (char !== ' ') {
+                        let cellX = col * gridSize + offsetX + (gridSize / 2);
+                        let cellY = row * gridSize + offsetY + (gridSize / 2);
+                        ctx.fillText(char, cellX, cellY);
+                    }
+                }
+            }
+        }
+
+        // Image Loading
+        document.getElementById('imageLoader').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+            
+            const dotIndex = file.name.lastIndexOf('.');
+            loadedImageName = dotIndex !== -1 ? file.name.substring(0, dotIndex) : file.name;
+
+            const reader = new FileReader();
+            reader.onload = function(event) {
+                image = new Image();
+                image.onload = function() {
+                    canvas.width = image.width;
+                    canvas.height = image.height;
+                    const dim = calculateGridDimensions();
+                    clearGridData(dim.rows, dim.cols);
+                    draw();
+                };
+                image.src = event.target.result;
+            };
+            reader.readAsDataURL(file);
+        });
+
+        // Grid Interactions
+        function selectSquare(row, col) {
+            if (row >= 0 && row < gridData.length && col >= 0 && col < gridData[0].length) {
+                lastRow = row;
+                lastCol = col;
+                
+                letterField.style.width = gridSize + 'px';
+                letterField.style.height = gridSize + 'px';
+                letterField.style.left = (col * gridSize + offsetX) + 'px';
+                letterField.style.top = (row * gridSize + offsetY) + 'px';
+                letterField.style.fontSize = Math.floor(gridSize / 2) + 'px';
+                
+                letterField.style.display = 'block';
+                letterField.value = '';
+                
+                draw(); // Redraw immediately so the highlight moves
+                setTimeout(() => letterField.focus(), 10);
+            }
+        }
+
+        function moveLetterField() {
+            if (direction === 'HORIZONTAL') {
+                selectSquare(lastRow, lastCol + 1);
+            } else if (direction === 'VERTICAL') {
+                selectSquare(lastRow + 1, lastCol);
+            }
+        }
+
+        function changeDirection(d) {
+            direction = d;
+            directionIndicator.innerText = direction;
+            draw(); // Update the highlight direction instantly
+        }
+
+        // Canvas Mouse Events (Clicking new squares)
+        canvas.addEventListener('mousedown', function(e) {
+            if (!image) return;
+            e.preventDefault(); 
+            
+            const rect = canvas.getBoundingClientRect();
+            const scaleX = canvas.width / rect.width;
+            const scaleY = canvas.height / rect.height;
+
+            const x = (e.clientX - rect.left) * scaleX;
+            const y = (e.clientY - rect.top) * scaleY;
+
+            const row = Math.floor((y - offsetY) / gridSize);
+            const col = Math.floor((x - offsetX) / gridSize);
+
+            if (row >= 0 && row < gridData.length && col >= 0 && col < gridData[0].length) {
+                if (e.button === 0) { // Left click
+                    changeDirection('HORIZONTAL');
+                    selectSquare(row, col);
+                } else if (e.button === 2) { // Right click
+                    gridData[row][col] = ' ';
+                    draw();
+                }
+            }
+        });
+
+        canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+        // Input Box Mouse Events (Clicking the active square)
+        letterField.addEventListener('mousedown', function(e) {
+            e.preventDefault(); 
+            if (e.button === 0) { // Left click
+                changeDirection(direction === 'HORIZONTAL' ? 'VERTICAL' : 'HORIZONTAL');
+                setTimeout(() => letterField.focus(), 10);
+            } else if (e.button === 2) { // Right click
+                gridData[lastRow][lastCol] = ' ';
+                letterField.style.display = 'none';
+                draw();
+            }
+        });
+        
+        letterField.addEventListener('contextmenu', e => e.preventDefault());
+
+        // Keyboard & Input Events
+        letterField.addEventListener('input', function(e) {
+            const val = letterField.value.toUpperCase();
+            
+            if (['2', '4', '6', '8'].includes(val)) {
+                letterField.value = '';
+                return;
+            }
+
+            if (val.length === 1) {
+                gridData[lastRow][lastCol] = val;
+                letterField.style.display = 'none';
+                draw();
+                moveLetterField();
+            }
+        });
+
+        letterField.addEventListener('keydown', function(e) {
+            const time = Date.now();
+            
+            // Smart Backspace behavior
+            if (e.key === 'Backspace') {
+                e.preventDefault(); // Stop standard behavior
+                
+                // If input is empty, step backwards first
+                if (letterField.value === '') {
+                    if (direction === 'HORIZONTAL' && lastCol > 0) {
+                        lastCol--;
+                    } else if (direction === 'VERTICAL' && lastRow > 0) {
+                        lastRow--;
+                    }
+                }
+                
+                // Clear the target square and move focus there
+                gridData[lastRow][lastCol] = ' ';
+                letterField.value = '';
+                selectSquare(lastRow, lastCol);
+                return;
+            }
+            
+            if (time - lastKeyPressTime < 120) return;
+            lastKeyPressTime = time;
+
+            if (e.key === '8') selectSquare(lastRow - 1, lastCol);
+            if (e.key === '2') selectSquare(lastRow + 1, lastCol);
+            if (e.key === '4') selectSquare(lastRow, lastCol - 1);
+            if (e.key === '6') selectSquare(lastRow, lastCol + 1);
+        });
+
+        document.addEventListener('keydown', function(e) {
+            if (e.key === 'F1') { e.preventDefault(); changeDirection('NONE'); }
+            if (e.key === 'F2') { e.preventDefault(); changeDirection('HORIZONTAL'); }
+            if (e.key === 'F3') { e.preventDefault(); changeDirection('VERTICAL'); }
+        });
+
+        // Control Panel Buttons
+        document.getElementById('upBtn').onclick = () => { offsetY -= 1; draw(); };
+        document.getElementById('downBtn').onclick = () => { offsetY += 1; draw(); };
+        document.getElementById('leftBtn').onclick = () => { offsetX -= 1; draw(); };
+        document.getElementById('rightBtn').onclick = () => { offsetX += 1; draw(); };
+        
+        document.getElementById('plusBtn').onclick = () => { 
+            gridSize += 1; 
+            updateGridBounds(); 
+            draw(); 
+        };
+        document.getElementById('minusBtn').onclick = () => { 
+            gridSize = Math.max(10, gridSize - 1); 
+            updateGridBounds(); 
+            draw(); 
+        };
+
+        showLinesCheck.onchange = draw;
+
+        // Ratkojat Search
+        document.getElementById('ratkojatBtn').onclick = () => {
+            const term = prompt("Search Ratkojat:");
+            if (term) {
+                const encoded = encodeURIComponent(term).replace(/%20/g, '+');
+                window.open(`https://www.ratkojat.fi/hae?s=${encoded}&mode=2`, '_blank');
+            }
+        };
+
+        // Save & Load (JSON format)
+        document.getElementById('saveBtn').onclick = () => {
+            if (!image) {
+                alert("Load an image first!");
+                return;
+            }
+            const isKesken = document.getElementById('keskenCheck').checked;
+            const isDone = document.getElementById('doneCheck').checked;
+            
+            const saveData = {
+                gridSize,
+                offsetX,
+                offsetY,
+                kesken: isKesken,
+                done: isDone,
+                gridData
+            };
+            
+            const blob = new Blob([JSON.stringify(saveData)], { type: "application/json" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            
+            let statusSuffix = "save"; 
+            if (isDone) {
+                statusSuffix = "done";
+            } else if (isKesken) {
+                statusSuffix = "kesken";
+            }
+            
+            a.download = `${loadedImageName}_${statusSuffix}.json`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+        };
+
+        document.getElementById('gridLoader').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = function(event) {
+                try {
+                    const data = JSON.parse(event.target.result);
+                    gridSize = data.gridSize;
+                    offsetX = data.offsetX;
+                    offsetY = data.offsetY;
+                    document.getElementById('keskenCheck').checked = data.kesken;
+                    document.getElementById('doneCheck').checked = data.done;
+                    gridData = data.gridData;
+                    draw();
+                } catch(err) {
+                    alert("Invalid save file.");
+                }
+            };
+            reader.readAsText(file);
+        });
+
+    </script>
+</body>
+</html>
